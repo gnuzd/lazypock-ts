@@ -76,10 +76,10 @@ An API key (Studio → Settings) reads the schema and nothing else, which is all
 generation needs. Point the CLI at the server:
 
 ```sh
-npx lazypock --url http://localhost:4000 --apikey lazypock_…
+npx lazypock --url http://localhost:8000 --apikey lazypock_…
 # wrote lazypock.types.ts from 3 collection(s)
 
-npx lazypock --url http://localhost:4000/api --apikey lazypock_… --out src/lazypock.types.ts
+npx lazypock --url http://localhost:8000/api --apikey lazypock_… --out src/lazypock.types.ts
 ```
 
 Or from code, into whatever you like:

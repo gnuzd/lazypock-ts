@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fetch the live schema and write a typed module:
-//   npx lazypock --url http://localhost:4000 --apikey lazypock_…
+//   npx lazypock --url http://localhost:8000 --apikey lazypock_…
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
