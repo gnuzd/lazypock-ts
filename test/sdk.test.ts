@@ -6,6 +6,7 @@ import {
   LocalAuthStore,
   field,
   generateTypes,
+  isMfaChallenge,
 } from '../src/index'
 import type { CollectionSchema } from '../src/index'
 import { parseFrame } from '../src/realtime'
@@ -462,4 +463,164 @@ test('filter values are quoted and escaped, and getFirstListItem takes a Filter'
   const record = await pb.collection('posts').getFirstListItem(field('title').eq('hi'))
   expect(record.id).toBe('r1')
   expect(url).toBe("https://api.test/api/collections/posts/records?filter=title+%3D+%27hi%27&page=1&perPage=1")
+})
+
+test('upload posts multipart to /api/files and returns the stored file', async () => {
+  let method = ''
+  let body: FormData | null = null
+  let contentType = ''
+  globalThis.fetch = (async (_input: string | URL, init?: RequestInit) => {
+    method = init?.method ?? ''
+    body = init?.body as FormData
+    contentType = new Headers(init?.headers).get('content-type') ?? ''
+    return respond({
+      id: 'f1',
+      name: 'pic.png',
+      mime: 'image/png',
+      size: 3,
+      width: 1,
+      height: 1,
+      url: '/api/files/pic.png',
+    })
+  }) as unknown as typeof fetch
+
+  const pb = new LazyPock('https://api.test')
+  const file = new File([new Uint8Array([1, 2, 3])], 'pic.png', { type: 'image/png' })
+  const uploaded = await pb.upload(file)
+
+  expect(method).toBe('POST')
+  // fetch must own the multipart boundary
+  expect(contentType).toBe('')
+  expect((body!.get('file') as File).name).toBe('pic.png')
+  expect(body!.get('collection')).toBeNull()
+  expect(uploaded.name).toBe('pic.png')
+  expect(uploaded.url).toBe('/api/files/pic.png')
+})
+
+test('upload with a target attaches the file to that record field', async () => {
+  let body: FormData | null = null
+  globalThis.fetch = (async (_input: string | URL, init?: RequestInit) => {
+    body = init?.body as FormData
+    return respond({ id: 'f1', name: 'pic.png', url: '/api/files/posts/r1/cover/pic.png' })
+  }) as unknown as typeof fetch
+
+  const pb = new LazyPock('https://api.test')
+  await pb.upload(new File(['x'], 'pic.png'), {
+    collection: 'posts',
+    record: 'r1',
+    field: 'cover',
+  })
+
+  expect(body!.get('collection')).toBe('posts')
+  expect(body!.get('record')).toBe('r1')
+  expect(body!.get('field')).toBe('cover')
+})
+
+test('a second factor answers a challenge and saves nothing until authWithMfa', async () => {
+  const calls: { url: string; body: unknown }[] = []
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), body: init?.body })
+    if (String(input).endsWith('/auth-with-mfa')) {
+      return respond({ token: 'tok', record: { id: 'u1', created: '', updated: '' } })
+    }
+    return respond({ mfaToken: 'mt', mfaRequired: true })
+  }) as unknown as typeof fetch
+
+  const pb = new LazyPock('https://api.test')
+  const result = await pb.collection('users').authWithPassword('a@b.c', 'pw')
+
+  expect(isMfaChallenge(result)).toBe(true)
+  expect(pb.authStore.isValid).toBe(false)
+
+  await pb.collection('users').authWithMfa((result as { mfaToken: string }).mfaToken, '123456')
+  expect(calls[1]!.url).toBe('https://api.test/api/collections/users/auth-with-mfa')
+  expect(calls[1]!.body).toBe('{"mfaToken":"mt","code":"123456"}')
+  expect(pb.authStore.token).toBe('tok')
+  expect(pb.authStore.collection).toBe('users')
+})
+
+test('otp and mfa enrolment hit their routes with the right bodies', async () => {
+  const calls: { url: string; method: string; body: unknown }[] = []
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input).replace('https://api.test', '')
+    calls.push({ url, method: init?.method ?? 'GET', body: init?.body })
+    if (url.endsWith('/auth-mfa-enroll')) return respond({ secret: 's', uri: 'otpauth://x' })
+    if (url.endsWith('/auth-mfa-confirm')) return respond({ recoveryCodes: ['a', 'b'] })
+    if (url.endsWith('/auth-mfa-disable')) return new Response(null, { status: 204 })
+    if (url.endsWith('/auth-with-otp')) {
+      return respond({ token: 'tok', record: { id: 'u1', created: '', updated: '' } })
+    }
+    return new Response(null, { status: 204 })
+  }) as unknown as typeof fetch
+
+  const users = new LazyPock('https://api.test').collection('users')
+  await users.requestOtp('a@b.c')
+  await users.authWithOtp('ABC-123', 'a@b.c')
+  expect(await users.mfaEnroll()).toEqual({ secret: 's', uri: 'otpauth://x' })
+  expect(await users.mfaConfirm('123456')).toEqual(['a', 'b'])
+  await users.mfaDisable('pw')
+
+  expect(calls.map((call) => [call.url, call.method])).toEqual([
+    ['/api/collections/users/auth-request-otp', 'POST'],
+    ['/api/collections/users/auth-with-otp', 'POST'],
+    ['/api/collections/users/auth-mfa-enroll', 'POST'],
+    ['/api/collections/users/auth-mfa-confirm', 'POST'],
+    ['/api/collections/users/auth-mfa-disable', 'POST'],
+  ])
+  expect(calls[0]!.body).toBe('{"email":"a@b.c"}')
+  expect(calls[1]!.body).toBe('{"code":"ABC-123","email":"a@b.c"}')
+  expect(calls[3]!.body).toBe('{"code":"123456"}')
+  expect(calls[4]!.body).toBe('{"password":"pw"}')
+})
+
+test('authWithOAuth2 builds the start URL with the redirect origin', () => {
+  const pb = new LazyPock('https://api.test')
+  expect(pb.collection('users').authWithOAuth2('google', 'https://app.test')).toBe(
+    'https://api.test/api/collections/users/auth-oauth2/google?redirect=https%3A%2F%2Fapp.test',
+  )
+})
+
+test('authWithOAuth2Complete adopts the fragment and loads the record', async () => {
+  let auth = ''
+  let sent = ''
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    sent = String(input)
+    auth = new Headers(init?.headers).get('Authorization') ?? ''
+    return respond({ record: { id: 'u1', created: '', updated: '' } })
+  }) as unknown as typeof fetch
+
+  const pb = new LazyPock('https://api.test')
+  const result = await pb.collection('users').authWithOAuth2Complete(
+    'https://app.test/after-sign-in#auth=lzu_abc',
+  )
+
+  expect(result).toEqual({ token: 'lzu_abc', record: { id: 'u1', created: '', updated: '' } })
+  expect(pb.authStore.token).toBe('lzu_abc')
+  expect(sent).toBe('https://api.test/api/collections/users/auth-session')
+  expect(auth).toBe('Bearer lzu_abc')
+})
+
+test('an oauth fragment can carry a second-factor challenge or an error', async () => {
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return respond({ record: { id: 'u1', created: '', updated: '' } })
+  }) as unknown as typeof fetch
+
+  const pb = new LazyPock('https://api.test')
+  const users = pb.collection('users')
+
+  expect(await users.authWithOAuth2Complete('https://app.test/#mfa=lzu_mfa')).toEqual({
+    mfaToken: 'lzu_mfa',
+    mfaRequired: true,
+  })
+  expect(pb.authStore.isValid).toBe(false)
+
+  const error = await users
+    .authWithOAuth2Complete('https://app.test/#error=access%20denied')
+    .catch((e: unknown) => e)
+  expect(error).toBeInstanceOf(ClientResponseError)
+  expect((error as ClientResponseError).message).toBe('access denied')
+
+  expect(calls).toBe(0)
 })

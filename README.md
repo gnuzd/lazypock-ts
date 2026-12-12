@@ -54,7 +54,9 @@ const off = posts.subscribe('*', (event) => {
 })
 off()
 
-// file urls (a file field holds the file name)
+// files: upload first, then a record's file field holds the name
+const uploaded = await pb.upload(new File([bytes], 'cover.png'))
+await posts.update(post.id, { cover: uploaded.name })
 posts.getFileUrl(post, 'cover.png', { size: '400x400' })
 ```
 
@@ -181,9 +183,18 @@ Any object with `token` / `record` / `collection` / `isValid` / `save` / `clear`
   reconnects whenever the store changes, so a rotated token is picked up. While it is
   open, writes carry `X-Connection-Id` so the writer's own stream skips its changes.
 - **Sign-up** is a normal `create` on an auth collection carrying a `password`.
-- **File uploads are not part of this SDK.** A record's file field stores a file
-  name (upload via `POST /api/files` with your own `fetch`); the SDK builds the
-  read URL with `getFileUrl`.
+- **Second factor, email codes and OAuth2** are SDK calls too. `authWithPassword`
+  returns `{ mfaToken, mfaRequired: true }` for an account with a confirmed second
+  factor (`isMfaChallenge` narrows it) to spend with `authWithMfa`; `requestOtp` /
+  `authWithOtp` are the mailed-code flow; `mfaEnroll` / `mfaConfirm` / `mfaDisable`
+  manage the authenticator. `authWithOAuth2(provider, redirect)` returns the URL to
+  send the browser to, and `authWithOAuth2Complete(url?)` reads the fragment the
+  server sent back — in React Native pass the URL the auth session resolved with.
+- **File uploads** are `pb.upload(file, { collection?, record?, field? })`. Without a
+  target the file lands in the media library and the returned `name` is what a
+  record's file field holds — upload, then create/update to attach it. With all
+  three targets it belongs to that record's field at once. `getFileUrl` builds the
+  read URL.
 
 ## Development
 

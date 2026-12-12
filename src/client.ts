@@ -11,6 +11,9 @@ import type {
   QueryFieldsOf,
   RecordModel,
   RecordOf,
+  UploadedFile,
+  UploadInput,
+  UploadOptions,
 } from './types'
 
 export interface SendOptions extends Omit<RequestInit, 'body'> {
@@ -87,6 +90,29 @@ export class LazyPock {
       QueryFieldsOf<K>,
       ExpandFieldsOf<K>
     >
+  }
+
+  /**
+   * Upload a file. Without a target it lands in the media library, and its `name`
+   * is what a record's file field holds: upload first, then create or update the
+   * record with that name — the write attaches the file. With `collection`,
+   * `record` and `field` together it belongs to an existing record's field at once.
+   *
+   * A `Blob` should carry a name (`new File([bytes], 'cats.png')`); React Native's
+   * `{ uri, name, type }` FormData value works as well.
+   */
+  async upload(file: UploadInput, options: UploadOptions = {}): Promise<UploadedFile> {
+    const form = new FormData()
+    if (isUriFile(file)) {
+      form.append('file', file as unknown as Blob)
+    } else {
+      form.append('file', file, (file as File).name || 'upload')
+    }
+    // Sent only when given; the server wants all three or none.
+    if (options.collection) form.append('collection', options.collection)
+    if (options.record) form.append('record', options.record)
+    if (options.field) form.append('field', options.field)
+    return this.send<UploadedFile>('/api/files', { method: 'POST', body: form })
   }
 
   /**
@@ -213,6 +239,11 @@ function isAuthStore(value: unknown): value is AuthStore {
 
 function isStatus(error: unknown, status: number): boolean {
   return error instanceof ClientResponseError && error.status === status
+}
+
+/** React Native's FormData file value, which is not a `Blob`. */
+function isUriFile(value: UploadInput): value is { uri: string; name?: string; type?: string } {
+  return typeof (value as { uri?: unknown }).uri === 'string'
 }
 
 /** A JSON-serialisable body (plain object or array), as opposed to FormData, Blob, … */
