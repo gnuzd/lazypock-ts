@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/gnuzd/lazypock-ts/compare/lazypock-v0.2.0...lazypock-v0.3.0) (2026-12-12)
+
+
+### Features
+
+* oauth2, mfa, email codes and file upload ([91a229e](https://github.com/gnuzd/lazypock-ts/commit/91a229e74e2030ca10a99a3e346648a1426799ef))
+* oauth2, mfa, email codes and file upload ([bd4b83d](https://github.com/gnuzd/lazypock-ts/commit/bd4b83d1d8d8bc896c904259aaf689ca4ca3ef4c))
+
 ## [0.2.0](https://github.com/gnuzd/lazypock-ts/compare/lazypock-v0.1.0...lazypock-v0.2.0) (2026-12-11)
 
 
