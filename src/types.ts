@@ -128,6 +128,53 @@ export interface AuthModel {
   record: AuthRecord | null
 }
 
+/**
+ * A first factor passed but the account has a confirmed second factor: spend
+ * `mfaToken` with `authWithMfa` to finish signing in.
+ */
+export interface MfaChallenge {
+  mfaToken: string
+  mfaRequired: true
+}
+
+/** What a first-factor sign-in answers: a session, or the second-factor challenge. */
+export type AuthResult = AuthModel | MfaChallenge
+
+/** Narrows a sign-in result to the challenge that still needs the second factor. */
+export function isMfaChallenge(result: AuthResult): result is MfaChallenge {
+  return (result as MfaChallenge).mfaRequired === true
+}
+
+/** What `mfaEnroll` returns: the secret, and the `otpauth://` URI a QR code holds. */
+export interface MfaEnrollment {
+  secret: string
+  uri: string
+}
+
+/** A file after upload; the record field holds `name`. */
+export interface UploadedFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  width: number | null
+  height: number | null
+  /** `/api/files/…`, the same shape `getFileUrl` builds. */
+  url: string
+}
+
+/** Where an upload goes: a library file (no target) or one record's field. */
+export interface UploadOptions {
+  collection?: string
+  record?: string
+  field?: string
+}
+
+/** A `Blob`/`File`, or React Native's `{uri, name, type}` FormData value. */
+export type UploadInput =
+  | Blob
+  | { uri: string; name?: string; type?: string }
+
 /** One field, as `GET /api/collections` describes it. */
 export interface SchemaField {
   name: string

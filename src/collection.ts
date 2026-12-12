@@ -4,17 +4,20 @@ import { field, type Filter, type FilterBuilder } from './filter'
 import type {
   AuthModel,
   AuthRecord,
+  AuthResult,
   Expansion,
   FileUrlOptions,
   FullListOptions,
   GetListOptions,
   ListResult,
+  MfaEnrollment,
   RealtimeEvent,
   RealtimeTopic,
   RecordModel,
   RecordQueryOptions,
   UnsubscribeFunc,
 } from './types'
+import { isMfaChallenge } from './types'
 
 interface ServerList<T> {
   page: number
@@ -154,15 +157,126 @@ export class RecordCollection<
 
   // ---- end-user auth -----------------------------------------------------
 
-  /** Sign in and save the session to the auth store. */
-  async authWithPassword(identity: string, password: string): Promise<AuthModel> {
-    const auth = await this.client.send<AuthModel>(this.authUrl('auth-with-password'), {
+  /**
+   * Saves a completed sign-in. A challenge is left untouched: the caller has to
+   * call {@link authWithMfa} and that call saves the session.
+   */
+  private signIn(result: AuthResult): AuthResult {
+    if (!isMfaChallenge(result)) {
+      this.client.authStore.save(result.token, result.record, this.name)
+    }
+    return result
+  }
+
+  /**
+   * Sign in and save the session. An account with a confirmed second factor gets
+   * `{ mfaToken, mfaRequired }` back instead; spend it with {@link authWithMfa}.
+   */
+  async authWithPassword(identity: string, password: string): Promise<AuthResult> {
+    return this.signIn(
+      await this.client.send<AuthResult>(this.authUrl('auth-with-password'), {
+        method: 'POST',
+        body: { identity, password },
+        noRetry: true,
+      }),
+    )
+  }
+
+  /** Mail a sign-in code to `email`. Answers whether or not the address exists. */
+  async requestOtp(email: string): Promise<void> {
+    await this.client.send(this.authUrl('auth-request-otp'), {
       method: 'POST',
-      body: { identity, password },
+      body: { email },
+      noRetry: true,
+    })
+  }
+
+  /**
+   * Spend a mailed sign-in code and save the session. `email` is optional; sending it
+   * clears that address's failed-attempt counter.
+   */
+  async authWithOtp(code: string, email?: string): Promise<AuthResult> {
+    return this.signIn(
+      await this.client.send<AuthResult>(this.authUrl('auth-with-otp'), {
+        method: 'POST',
+        body: { code, email },
+        noRetry: true,
+      }),
+    )
+  }
+
+  /** Spend the second factor's token and code (a TOTP or a recovery code). */
+  async authWithMfa(mfaToken: string, code: string): Promise<AuthModel> {
+    const auth = await this.client.send<AuthModel>(this.authUrl('auth-with-mfa'), {
+      method: 'POST',
+      body: { mfaToken, code },
       noRetry: true,
     })
     this.client.authStore.save(auth.token, auth.record, this.name)
     return auth
+  }
+
+  /**
+   * Start a second-factor enrolment: a fresh secret and the `otpauth://` URI a QR
+   * code holds. Repeatable until confirmed. Needs a session.
+   */
+  async mfaEnroll(): Promise<MfaEnrollment> {
+    return this.client.send<MfaEnrollment>(this.authUrl('auth-mfa-enroll'), {
+      method: 'POST',
+      noRetry: true,
+    })
+  }
+
+  /** Confirm the authenticator app with a code; returns the one-time recovery codes. */
+  async mfaConfirm(code: string): Promise<string[]> {
+    const data = await this.client.send<{ recoveryCodes: string[] }>(
+      this.authUrl('auth-mfa-confirm'),
+      { method: 'POST', body: { code }, noRetry: true },
+    )
+    return data.recoveryCodes
+  }
+
+  /** Turn the second factor off. Needs the account's password. */
+  async mfaDisable(password: string): Promise<void> {
+    await this.client.send(this.authUrl('auth-mfa-disable'), {
+      method: 'POST',
+      body: { password },
+      noRetry: true,
+    })
+  }
+
+  /**
+   * The URL that starts a provider sign-in. Navigate the browser to it, or open it
+   * with React Native's `WebBrowser.openAuthSessionAsync`.
+   *
+   * `redirect` is the app origin the session comes back to and must be in the
+   * server's CORS allowlist; it defaults to `location.origin` where there is one.
+   */
+  authWithOAuth2(provider: string, redirect = browserLocation()?.origin): string {
+    if (!redirect) throw new Error('LazyPock: pass the redirect origin')
+    return this.client.buildUrl(this.authUrl(`auth-oauth2/${encodeURIComponent(provider)}`), {
+      redirect,
+    })
+  }
+
+  /**
+   * The landing page of the sign-in: read the fragment the server appended (`url`
+   * defaults to `location.href`; pass what React Native's auth session resolved
+   * with), save the session and load its record. Throws `ClientResponseError` on
+   * an `#error=` fragment.
+   */
+  async authWithOAuth2Complete(url = browserLocation()?.href): Promise<AuthResult> {
+    if (!url) throw new Error('LazyPock: pass the URL the app was opened with')
+    const params = new URLSearchParams(url.split('#')[1] ?? '')
+    const error = params.get('error')
+    if (error) throw new ClientResponseError(400, error)
+    const mfaToken = params.get('mfa')
+    if (mfaToken) return { mfaToken, mfaRequired: true }
+    const token = params.get('auth')
+    if (!token) throw new ClientResponseError(400, 'no sign-in in the URL')
+    // The fragment carries the token only; the record has to be fetched.
+    this.client.authStore.save(token, null, this.name)
+    return { token, record: await this.authSession() }
   }
 
   /** Trade the stored session for a fresh token. */
@@ -244,6 +358,11 @@ export class RecordCollection<
   unsubscribe(topic?: RealtimeTopic): void {
     this.client.realtime.unsubscribe(this.name, topic)
   }
+}
+
+/** `location` without depending on DOM type names (absent in Node/Bun). */
+function browserLocation(): { origin?: string; href?: string } | undefined {
+  return (globalThis as { location?: { origin?: string; href?: string } }).location
 }
 
 /** The field of `record` whose value is `filename`. */

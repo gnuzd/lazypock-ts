@@ -8,8 +8,10 @@
 import {
   LazyPock,
   RecordCollection,
+  isMfaChallenge,
   type ClientOptions,
   type Expanded,
+  type UploadedFile,
 } from "lazypock"
 
 export type PostsRecord = {
@@ -166,3 +168,23 @@ export async function reads() {
 
 // @ts-expect-error unknown collection names do not compile
 client.collection('postz')
+
+// A file goes up as bytes and comes back as the stored file.
+export async function files() {
+  const uploaded: UploadedFile = await client.upload(new File([], 'a.png'))
+  const name: string = uploaded.name
+  // @ts-expect-error a Blob is not a file field value
+  await posts.update('r1', { cover: new Blob() })
+  return name
+}
+
+// A second factor answers a challenge, not a session.
+export async function secondFactor() {
+  const result = await users.authWithPassword('a@b.co', 'pw')
+  if (isMfaChallenge(result)) {
+    const auth = await users.authWithMfa(result.mfaToken, '123456')
+    auth.record?.id
+  } else {
+    result.record?.id
+  }
+}

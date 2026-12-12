@@ -1,5 +1,6 @@
 export { LazyPock, type ClientOptions, type SendOptions } from './client'
 export { generateTypes } from './typegen'
+export { isMfaChallenge } from './types'
 export { Filter, field, type FieldFilter, type FilterBuilder, type FilterValue } from './filter'
 export { RecordCollection } from './collection'
 export { ClientResponseError } from './errors'
@@ -15,6 +16,7 @@ export {
 export type {
   AuthModel,
   AuthRecord,
+  AuthResult,
   CollectionQueryFields,
   CollectionSchema,
   CollectionTypes,
@@ -26,6 +28,8 @@ export type {
   GetListOptions,
   KnownNames,
   ListResult,
+  MfaChallenge,
+  MfaEnrollment,
   RealtimeAction,
   RealtimeEvent,
   RealtimeMessage,
@@ -34,6 +38,9 @@ export type {
   RecordQueryOptions,
   SchemaField,
   UnsubscribeFunc,
+  UploadInput,
+  UploadOptions,
+  UploadedFile,
 } from './types'
 
 export { LazyPock as default } from './client'

@@ -138,6 +138,54 @@ Also on an auth collection: `requestVerification()`, `confirmVerification(token)
 `requestPasswordReset(email)`, `confirmPasswordReset(token, password, passwordConfirm)`.
 Sign-up is a normal `create` carrying `password`.
 
+### Second factor
+
+`authWithPassword` returns `{ token, record }` — or, for an account with a confirmed
+second factor, `{ mfaToken, mfaRequired: true }` and saves nothing. Narrow with
+`isMfaChallenge` and spend the token:
+
+```ts
+import { isMfaChallenge } from 'lazypock'
+
+const result = await users.authWithPassword(email, password)
+if (isMfaChallenge(result)) {
+  await users.authWithMfa(result.mfaToken, code) // TOTP or a recovery code; saves the session
+}
+```
+
+Enrolment needs a session; `mfaEnroll` can be retried until `mfaConfirm` accepts a
+code, and `mfaDisable` needs the account's password:
+
+```ts
+const { secret, uri } = await users.mfaEnroll() // put `uri` in a QR code
+const codes = await users.mfaConfirm(code)      // one-time recovery codes
+await users.mfaDisable(password)
+```
+
+### Email codes
+
+```ts
+await users.requestOtp(email)          // answers whether or not the address exists
+await users.authWithOtp(code, email?)  // `email` only clears its rate limit; may be a challenge
+```
+
+### OAuth2
+
+```ts
+// Navigate the browser (or `WebBrowser.openAuthSessionAsync`) to the returned URL.
+const url = users.authWithOAuth2('google', 'https://app.example.com')
+
+// On the page the server sent the browser back to (defaults to `location.href`;
+// in React Native pass the URL the auth session resolved with).
+const auth = await users.authWithOAuth2Complete()
+```
+
+The redirect must be an origin in the server's CORS allowlist. The session arrives in
+the URL fragment as `#auth=<token>` (or `#mfa=<token>` for a second-factor account,
+or `#error=<reason>`, which throws `ClientResponseError`). The fragment holds no
+record, so `authWithOAuth2Complete` loads it with `auth-session`; the returned
+`record` is `null` if that call fails.
+
 **Sessions refresh themselves.** Lazypock tokens are opaque, so the SDK cannot read an
 expiry. Two things keep a user signed in: the server renews the session on every
 authenticated request (only an idle session expires), and when a request does come
@@ -188,8 +236,21 @@ the writer's own stream skips its own changes. `pb.realtime.id` is that connecti
 
 ## Files
 
-File uploads are not part of the SDK: a record's file field holds the **name**, and
-you upload with your own `fetch` against `POST /api/files`. Reading is:
+A record's file field holds the **name**; the bytes live in the file store. Upload
+first, then write the name — the create/update attaches a library upload to the
+record:
+
+```ts
+const uploaded = await pb.upload(new File([bytes], 'cover.png', { type: 'image/png' }))
+await posts.create({ title: 'hello', cover: uploaded.name })
+
+// Attach to an existing record's field directly (all three options or none).
+await pb.upload(file, { collection: 'posts', record: post.id, field: 'cover' })
+```
+
+`upload` returns `{ id, name, mime, size, width, height, url }` (`width`/`height` are
+`null` for non-images). React Native's `{ uri, name, type }` FormData value is accepted
+instead of a `Blob`. Reading is:
 
 ```ts
 const url = posts.getFileUrl(post, 'cover.png')            // /api/files/posts/<id>/cover/<name>
@@ -218,14 +279,15 @@ request path: a plain object or array body is JSON-encoded, anything else
 
 | Export | What it is |
 | --- | --- |
-| `LazyPock` (default too) | the client: `collection()`, `schema()`, `send()`, `buildUrl()`, `headers()`, `refreshAuth()`, `authStore`, `realtime`, `beforeSend`, `afterSend` |
-| `RecordCollection` | `getList`, `getFullList`, `getFirstListItem`, `getOne`, `create`, `update`, `delete`, `select`, `getFileUrl`, the six auth methods, `subscribe`, `unsubscribe` |
+| `LazyPock` (default too) | the client: `collection()`, `upload()`, `schema()`, `send()`, `buildUrl()`, `headers()`, `refreshAuth()`, `authStore`, `realtime`, `beforeSend`, `afterSend` |
+| `RecordCollection` | `getList`, `getFullList`, `getFirstListItem`, `getOne`, `create`, `update`, `delete`, `select`, `getFileUrl`, the auth methods (`authWithPassword`, `authWithOtp`, `authWithMfa`, `authWithOAuth2`, `authWithOAuth2Complete`, `mfaEnroll`, `mfaConfirm`, `mfaDisable`, …), `subscribe`, `unsubscribe` |
 | `RealtimeService` | `subscribe(collection, topic, cb)`, `unsubscribe(collection?, topic?)`, `id` |
 | `BaseAuthStore`, `LocalAuthStore`, `AsyncAuthStore`, `AUTH_STORAGE_KEY` | session stores |
 | `Filter`, `field` | the filter builder |
+| `isMfaChallenge` | narrows an auth result to the second-factor challenge |
 | `generateTypes(collections, { packageName? })` | the codegen function |
 | `ClientResponseError` | `status`, `message`, `data` |
-| types | `RecordModel`, `AuthModel`, `AuthRecord`, `ListResult`, `CollectionSchema`, `RealtimeEvent`, `UnsubscribeFunc`, … |
+| types | `RecordModel`, `AuthModel`, `AuthRecord`, `AuthResult`, `MfaChallenge`, `MfaEnrollment`, `UploadedFile`, `UploadInput`, `ListResult`, `CollectionSchema`, `RealtimeEvent`, `UnsubscribeFunc`, … |
 
 `example`: a complete app is a `new LazyPock(url)` plus `pb.collection(name)` calls —
 there is no init, no plugin layer and no admin client to configure.
