@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/gnuzd/lazypock-ts/compare/lazypock-v0.3.0...lazypock-v0.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* restore repository url for npm provenance ([baa20c2](https://github.com/gnuzd/lazypock-ts/commit/baa20c20ddb58b05a6e85a0cb48f3dce3c61335c))
+
 ## [0.3.0](https://github.com/gnuzd/lazypock-ts/compare/lazypock-v0.2.0...lazypock-v0.3.0) (2026-12-12)
 
 
