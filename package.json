@@ -3,6 +3,10 @@
   "version": "0.3.0",
   "description": "TypeScript SDK for the Lazypock server: records, end-user auth and realtime.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gnuzd/lazypock-ts"
+  },
   "type": "module",
   "module": "./dist/index.js",
   "main": "./dist/index.cjs",
